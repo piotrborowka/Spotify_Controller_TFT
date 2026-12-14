@@ -29,10 +29,25 @@ extern RoundUI ui;
 #define TFT_RST  10
 #define TFT_BL   3
 
-// KY-040 Rotary Encoder Pins
-#define ENC_CLK  0
-#define ENC_DT   1
-#define ENC_SW   20
+// KY-040 Rotary Encoder Pins (ESP32-C3 Safe GPIOs)
+#ifndef ENC_CLK
+#define ENC_CLK 0
+#endif
+#ifndef ENC_DT
+#define ENC_DT 1
+#endif
+#ifndef ENC_SW
+#define ENC_SW 20
+#endif
+
+// Set ENC_DIR_SIGN to -1 if the physical rotation directions are inverted.
+#ifndef ENC_DIR_SIGN
+#define ENC_DIR_SIGN 1
+#endif
+// Use 4 for full-step KY-040 encoders or 2 for half-step variants.
+#ifndef ENC_STEPS_PER_DETENT
+#define ENC_STEPS_PER_DETENT 4
+#endif
 
 // ==========================================
 // SPOTIFY CONFIGURATION (RELAY FLOW)

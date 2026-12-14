@@ -1,4 +1,5 @@
 #include "ConfigManager.h"
+#include "EncoderHandler.h"
 #include "Globals.h"
 #include "RoundUI.h"
 #include "SpotifyManager.h"
@@ -27,6 +28,7 @@ void setup() {
 #endif
 
   // 3. Setup Inputs (KY-040 Encoder)
+  EncoderHandler::begin();
   setupInputs();
 
   // 4. Setup Spotify (Auth)

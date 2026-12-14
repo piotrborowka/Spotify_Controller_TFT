@@ -143,8 +143,8 @@ void pollRelayForToken() {
 void setupConfig() {
   // 1. Generate Device ID from MAC Address
   uint64_t chipid = ESP.getEfuseMac();
-  snprintf(device_id, 32, "%04X%08X", (uint16_t)(chipid >> 32),
-           (uint32_t)chipid);
+  snprintf(device_id, 32, "%04X%08lX", (unsigned int)(chipid >> 32),
+           (unsigned long)chipid);
   Serial.print("Device ID: ");
   Serial.println(device_id);
 

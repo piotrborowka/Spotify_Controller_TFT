@@ -1,34 +1,13 @@
 #include "Globals.h"
 #include "RoundUI.h"
 #include "SpotifyManager.h" // To control playback
-
-// Encoder State
-volatile long encoderPos = 0;
-volatile uint32_t lastEncoderStepMicros = 0;
-long lastEncoderPos = 0;
+#include "EncoderHandler.h"
 
 // Config Manager Prototypes
 void saveConfig();
 void resetConfig();
 
-// ISR for Encoder Rotation
-void IRAM_ATTR isrEncoder() {
-  uint32_t now = micros();
-  if (lastEncoderStepMicros != 0 &&
-      now - lastEncoderStepMicros < 40000)
-    return;
-  lastEncoderStepMicros = now;
-
-  encoderPos += digitalRead(ENC_DT) == LOW ? 1 : -1;
-}
-
 void setupInputs() {
-  pinMode(ENC_CLK, INPUT_PULLUP);
-  pinMode(ENC_DT, INPUT_PULLUP);
-  pinMode(ENC_SW, INPUT_PULLUP);
-
-  lastEncoderStepMicros = 0;
-  attachInterrupt(digitalPinToInterrupt(ENC_CLK), isrEncoder, FALLING);
   Serial.printf("[INP] Encoders Initialized on Pins %d, %d, %d\n", ENC_CLK, ENC_DT,
                 ENC_SW);
 }
@@ -42,6 +21,7 @@ void handleInputs() {
   bool shortPressTriggered = false;
   bool longPressTriggered = false;
   unsigned long now = millis();
+  int16_t steps = EncoderHandler::consumeDetents();
 
   int buttonState = digitalRead(ENC_SW);
   if (buttonState != rawButtonState) {
@@ -70,64 +50,46 @@ void handleInputs() {
     longPressHandled = true;
   }
 
-  // Debug Heartbeat for Inputs (Verify Loop)
-  /*
-  static unsigned long lastDb = 0;
-  if (millis() - lastDb > 5000) {
-      Serial.printf("[INP] Pos: %ld | Pin State: CLK=%d DT=%d SW=%d\n",
-  encoderPos, digitalRead(ENC_CLK), digitalRead(ENC_DT), digitalRead(ENC_SW));
-      lastDb = millis();
-  }
-  */
-
   // Wake Logic
   if (currentMode == MODE_CLOCK) {
-    long currentPosition = encoderPos;
-    if (currentPosition != lastEncoderPos || digitalRead(ENC_SW) == LOW) {
+    if (steps != 0 || buttonState == LOW || shortPressTriggered) {
       currentMode = MODE_PLAYING;
       lastInputTime = millis();
       // Consume input to prevent accidental action
       buttonPressedAt = 0;
       shortPressTriggered = false;
       longPressTriggered = false;
-      lastEncoderPos = currentPosition;
+      ui.invalidateCache();
+      ui.drawStaticNowPlayingFrame();
       return;
     }
   }
 
-  bool interaction = false;
-
   // 1. ROTATION
-  long newPos = encoderPos;
-  if (newPos != lastEncoderPos) {
-    interaction = true;
-    int direction = (newPos > lastEncoderPos) ? 1 : -1;
-    lastEncoderPos = newPos;
-
+  if (steps != 0) {
+    lastInputTime = millis();
     if (currentMode == MODE_MENU) {
-      if (direction > 0) { // CW: Next
-        menuIndex++;
-        if (menuIndex >= menuLen)
+      while (steps > 0) {
+        if (++menuIndex >= menuLen)
           menuIndex = 0;
-      } else { // CCW: Prev
-        menuIndex--;
-        if (menuIndex < 0)
+        --steps;
+      }
+      while (steps < 0) {
+        if (--menuIndex < 0)
           menuIndex = menuLen - 1;
+        ++steps;
       }
     } else if (currentMode == MODE_PLAYING) {
-      // Rotate to Skip?
-      if (direction > 0) {
+      if (steps > 0) {
         Serial.println("Skip Next");
         nextTrack();
       } else {
         Serial.println("Skip Prev");
         prevTrack();
       }
+      EncoderHandler::reset();
     }
   }
-
-  if (interaction)
-    lastInputTime = millis();
 
   // ACTIONS
   if (longPressTriggered) {
