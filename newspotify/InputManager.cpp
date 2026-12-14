@@ -1,16 +1,11 @@
 #include "Globals.h"
+#include "RoundUI.h"
 #include "SpotifyManager.h" // To control playback
 
 // Encoder State
 volatile long encoderPos = 0;
-volatile int lastEncoded = 0;
+volatile uint32_t lastEncoderStepMicros = 0;
 long lastEncoderPos = 0;
-
-// Button State for ISR
-volatile bool btnShortPressTriggered = false;
-volatile bool btnLongPressTriggered = false;
-volatile unsigned long isrBtnDownTime = 0;
-volatile bool isrLongPressHandled = false;
 
 // Config Manager Prototypes
 void saveConfig();
@@ -18,40 +13,13 @@ void resetConfig();
 
 // ISR for Encoder Rotation
 void IRAM_ATTR isrEncoder() {
-  int MSB = digitalRead(ENC_CLK);
-  int LSB = digitalRead(ENC_DT);
-
-  int encoded = (MSB << 1) | LSB;
-  int sum = (lastEncoded << 2) | encoded;
-
-  if (sum == 0b1101 || sum == 0b0100 || sum == 0b0010 || sum == 0b1011)
-    encoderPos++;
-  if (sum == 0b1110 || sum == 0b0111 || sum == 0b0001 || sum == 0b1000)
-    encoderPos--;
-
-  lastEncoded = encoded;
-}
-
-// ISR for Button
-void IRAM_ATTR isrEncSwitch() {
-  int state = digitalRead(ENC_SW);
-  // Simple Debounce
-  static unsigned long lastIsrTime = 0;
-  if (millis() - lastIsrTime < 50)
+  uint32_t now = micros();
+  if (lastEncoderStepMicros != 0 &&
+      now - lastEncoderStepMicros < 40000)
     return;
-  lastIsrTime = millis();
+  lastEncoderStepMicros = now;
 
-  if (state == LOW) { // Pressed
-    isrBtnDownTime = millis();
-    isrLongPressHandled = false;
-  } else { // Released
-    if (isrBtnDownTime != 0 && !isrLongPressHandled) {
-      if (millis() - isrBtnDownTime < 800) {
-        btnShortPressTriggered = true;
-      }
-    }
-    isrBtnDownTime = 0;
-  }
+  encoderPos += digitalRead(ENC_DT) == LOW ? 1 : -1;
 }
 
 void setupInputs() {
@@ -59,13 +27,49 @@ void setupInputs() {
   pinMode(ENC_DT, INPUT_PULLUP);
   pinMode(ENC_SW, INPUT_PULLUP);
 
-  attachInterrupt(digitalPinToInterrupt(ENC_CLK), isrEncoder, CHANGE);
-  attachInterrupt(digitalPinToInterrupt(ENC_DT), isrEncoder, CHANGE);
-  attachInterrupt(digitalPinToInterrupt(ENC_SW), isrEncSwitch, CHANGE);
-  Serial.println("[INP] Encoders Initialized on Pins 1, 3, 5");
+  lastEncoderStepMicros = 0;
+  attachInterrupt(digitalPinToInterrupt(ENC_CLK), isrEncoder, FALLING);
+  Serial.printf("[INP] Encoders Initialized on Pins %d, %d, %d\n", ENC_CLK, ENC_DT,
+                ENC_SW);
 }
 
 void handleInputs() {
+  static int rawButtonState = HIGH;
+  static int stableButtonState = HIGH;
+  static unsigned long rawButtonChangedAt = 0;
+  static unsigned long buttonPressedAt = 0;
+  static bool longPressHandled = false;
+  bool shortPressTriggered = false;
+  bool longPressTriggered = false;
+  unsigned long now = millis();
+
+  int buttonState = digitalRead(ENC_SW);
+  if (buttonState != rawButtonState) {
+    rawButtonState = buttonState;
+    rawButtonChangedAt = now;
+  }
+  if (now - rawButtonChangedAt >= 30 &&
+      stableButtonState != rawButtonState) {
+    stableButtonState = rawButtonState;
+    if (stableButtonState == LOW) {
+      buttonPressedAt = now;
+      longPressHandled = false;
+    } else if (buttonPressedAt != 0) {
+      if (!longPressHandled && now - buttonPressedAt >= 800) {
+        longPressTriggered = true;
+        longPressHandled = true;
+      } else {
+        shortPressTriggered = !longPressHandled;
+      }
+      buttonPressedAt = 0;
+    }
+  }
+  if (stableButtonState == LOW && buttonPressedAt != 0 &&
+      !longPressHandled && now - buttonPressedAt >= 800) {
+    longPressTriggered = true;
+    longPressHandled = true;
+  }
+
   // Debug Heartbeat for Inputs (Verify Loop)
   /*
   static unsigned long lastDb = 0;
@@ -78,14 +82,15 @@ void handleInputs() {
 
   // Wake Logic
   if (currentMode == MODE_CLOCK) {
-    long currentDividedPos = encoderPos / 2;
-    if (currentDividedPos != lastEncoderPos || digitalRead(ENC_SW) == LOW) {
+    long currentPosition = encoderPos;
+    if (currentPosition != lastEncoderPos || digitalRead(ENC_SW) == LOW) {
       currentMode = MODE_PLAYING;
       lastInputTime = millis();
       // Consume input to prevent accidental action
-      if (digitalRead(ENC_SW) == LOW)
-        isrBtnDownTime = 0;
-      lastEncoderPos = currentDividedPos;
+      buttonPressedAt = 0;
+      shortPressTriggered = false;
+      longPressTriggered = false;
+      lastEncoderPos = currentPosition;
       return;
     }
   }
@@ -93,7 +98,7 @@ void handleInputs() {
   bool interaction = false;
 
   // 1. ROTATION
-  long newPos = encoderPos / 2; // Divide by 2 for stability
+  long newPos = encoderPos;
   if (newPos != lastEncoderPos) {
     interaction = true;
     int direction = (newPos > lastEncoderPos) ? 1 : -1;
@@ -124,20 +129,12 @@ void handleInputs() {
   if (interaction)
     lastInputTime = millis();
 
-  // 2. LONG PRESS CHECK (Polled)
-  if (isrBtnDownTime != 0 && !isrLongPressHandled) {
-    if (millis() - isrBtnDownTime > 800) {
-      btnLongPressTriggered = true;
-      isrLongPressHandled = true;
-    }
-  }
-
-  // 3. ACTIONS
-  if (btnLongPressTriggered) {
-    btnLongPressTriggered = false;
+  // ACTIONS
+  if (longPressTriggered) {
     Serial.println("LONG PRESS");
 
-    if (currentMode == MODE_MENU || currentMode == MODE_INFO) {
+    if (currentMode == MODE_MENU || currentMode == MODE_INFO ||
+        currentMode == MODE_CONFIG) {
       currentMode = MODE_PLAYING; // Exit
     } else {
       currentMode = MODE_MENU; // Enter Menu
@@ -145,8 +142,7 @@ void handleInputs() {
     }
   }
 
-  if (btnShortPressTriggered) {
-    btnShortPressTriggered = false;
+  if (shortPressTriggered) {
     Serial.println("SHORT PRESS");
     lastInputTime = millis();
 
@@ -161,7 +157,11 @@ void handleInputs() {
       else if (item == "Reboot")
         ESP.restart();
       else if (item == "Factory Reset")
+#if DUMMY_TEST_MODE
+        currentMode = MODE_CONFIG; // Preview QR code screen in dummy mode
+#else
         resetConfig();
+#endif
       else if (item == "Info")
         currentMode = MODE_INFO;
       else if (item == "Artist Font") {
@@ -183,10 +183,8 @@ void handleInputs() {
       } else if (item == "Brightness") {
         currentBrightness += 51;
         if (currentBrightness > 255)
-          currentBrightness = 0; // Off logic? Maybe 51 min
-        if (currentBrightness == 0)
-          currentBrightness = 51; // Don't allow full off
-        u8g2.setContrast(currentBrightness);
+          currentBrightness = 51;
+        ui.setBrightness(currentBrightness);
         saveConfig();
       } else if (item == "Screensaver") {
         if (screensaverTimeout == 5000)
@@ -199,7 +197,7 @@ void handleInputs() {
           screensaverTimeout = 5000;
         saveConfig();
       }
-    } else if (currentMode == MODE_INFO) {
+    } else if (currentMode == MODE_INFO || currentMode == MODE_CONFIG) {
       currentMode = MODE_MENU; // Back to Menu
     }
   }

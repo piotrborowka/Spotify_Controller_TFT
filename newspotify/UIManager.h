@@ -7,6 +7,6 @@ void setupUI();
 void loopUI();
 void drawInfo();                                  // System Info Screen
 void drawStatus(String line1, String line2 = ""); // Simple Message
-void drawQR(String url);                          // New Helper for QR Code
+void drawQR(String url);                          // QR Code Screen
 
 #endif

@@ -41,6 +41,82 @@ void sendSpotifyCommand(const char *endpoint, const char *method = "POST") {
   }
 }
 
+#if DUMMY_TEST_MODE
+namespace {
+struct DummyTrack {
+  const char *title;
+  const char *artist;
+  const char *album;
+  const char *albumId;
+  const char *coverUrl;
+  int durationMs;
+};
+
+const DummyTrack dummyPlaylist[] = {
+    {"Midnight City", "M83", "Hurry Up, We're Dreaming", "dummy_0",
+     "dummy://0", 243000},
+    {"Resonance", "HOME", "Odyssey", "dummy_1", "dummy://1", 212000},
+    {"Veridis Quo", "Daft Punk", "Discovery", "dummy_2", "dummy://2", 345000},
+    {"A Walk", "Tycho", "Dive", "dummy_3", "dummy://3", 315000},
+};
+const int dummyCount = sizeof(dummyPlaylist) / sizeof(dummyPlaylist[0]);
+int dummyIdx = 0;
+
+void applyDummyTrack(int idx) {
+  dummyIdx = ((idx % dummyCount) + dummyCount) % dummyCount;
+  const DummyTrack &t = dummyPlaylist[dummyIdx];
+  currentSong = String(dummyIdx + 1) + "/" + String(dummyCount) + " " + t.title;
+  currentArtist = t.artist;
+  currentAlbum = t.album;
+  currentAlbumId = t.albumId;
+  currentCoverUrl = t.coverUrl;
+  currentDuration = t.durationMs;
+  currentProgress = 0;
+  lastServerProgress = 0;
+  lastServerUpdateMillis = millis();
+  isPlaying = true;
+  Serial.printf("[DUMMY] Track %d/%d: %s - %s\n", dummyIdx + 1, dummyCount,
+                t.artist, t.title);
+}
+} // namespace
+
+void playPause() {
+  long elapsed = lastServerProgress;
+  if (isPlaying && lastServerUpdateMillis > 0) {
+    elapsed += (long)(millis() - lastServerUpdateMillis);
+  }
+  if (elapsed < 0)
+    elapsed = 0;
+  if (elapsed > currentDuration)
+    elapsed = currentDuration;
+
+  currentProgress = (int)elapsed;
+  lastServerProgress = elapsed;
+  lastServerUpdateMillis = millis();
+  isPlaying = !isPlaying;
+  Serial.printf("[DUMMY] %s at %ld ms\n", isPlaying ? "Play" : "Pause",
+                elapsed);
+}
+
+void nextTrack() { applyDummyTrack(dummyIdx + 1); }
+
+void prevTrack() { applyDummyTrack(dummyIdx - 1); }
+
+void setupSpotify() { applyDummyTrack(0); }
+
+bool refreshSpotifyToken() { return true; }
+
+void getSpotifyCurrentData() {}
+
+void loopSpotify() {
+  if (isPlaying && lastServerUpdateMillis > 0) {
+    long elapsed = lastServerProgress + (long)(millis() - lastServerUpdateMillis);
+    if (elapsed >= currentDuration) {
+      applyDummyTrack(dummyIdx + 1);
+    }
+  }
+}
+#else
 void playPause() {
   if (isPlaying) {
     sendSpotifyCommand("pause", "PUT");
@@ -90,7 +166,7 @@ bool refreshSpotifyToken() {
 
     // Send Refresh Token to our Relay
     // Relay holds the Client Secret and does the exchange for us.
-    DynamicJsonDocument payloadDoc(1024);
+    JsonDocument payloadDoc;
     payloadDoc["refresh_token"] = spotify_refresh_token;
     String payload;
     serializeJson(payloadDoc, payload);
@@ -99,19 +175,20 @@ bool refreshSpotifyToken() {
 
     if (httpCode == 200) {
       String response = http.getString();
-      DynamicJsonDocument doc(2048);
+      JsonDocument doc;
       deserializeJson(doc, response);
 
-      if (doc.containsKey("access_token")) {
+      if (!doc["access_token"].isNull()) {
         const char *newToken = doc["access_token"];
-        int expiresIn = doc["expires_in"];
+        int expiresIn = doc["expires_in"] | 3600;
 
         strncpy(spotify_access_token, newToken, 510);
+        spotify_access_token[510] = 0;
         tokenExpireTime = millis() + (expiresIn * 1000) - 60000;
 
         // Important: If Relay sends back a NEW refresh token (rotation), save
         // it.
-        if (doc.containsKey("refresh_token")) {
+        if (!doc["refresh_token"].isNull()) {
           const char *newRefresh = doc["refresh_token"];
           strncpy(spotify_refresh_token, newRefresh, 510);
           spotify_refresh_token[510] = 0;
@@ -156,33 +233,50 @@ void getSpotifyCurrentData() {
       String response = http.getString();
       // Serial.println(response); // Debug
 
-      DynamicJsonDocument doc(4096); // Spotify JSON can be large
+      JsonDocument doc;
       DeserializationError error = deserializeJson(doc, response);
 
       if (!error) {
-        isPlaying = doc["is_playing"];
-        currentProgress = doc["progress_ms"];
+        isPlaying = doc["is_playing"] | false;
+        currentProgress = doc["progress_ms"] | 0;
 
         JsonObject item = doc["item"];
         if (item) {
-          currentSong = item["name"].as<String>();
-          currentDuration = item["duration_ms"];
+          currentSong = item["name"] | "";
+          currentDuration = item["duration_ms"] | 1;
 
           JsonArray artists = item["artists"];
           if (artists.size() > 0) {
-            currentArtist = artists[0]["name"].as<String>();
+            currentArtist = artists[0]["name"] | "";
           }
 
           JsonObject album = item["album"];
           if (album) {
-            currentAlbum = album["name"].as<String>();
+            currentAlbum = album["name"] | "";
+            currentAlbumId = album["id"] | "";
+
+            JsonArray images = album["images"];
+            if (images.size() > 1) {
+              currentCoverUrl = images[1]["url"] | "";
+            } else if (images.size() > 0) {
+              currentCoverUrl = images[0]["url"] | "";
+            } else {
+              currentCoverUrl = "";
+            }
           }
+        } else if (!doc["title"].isNull()) {
+          currentSong = doc["title"] | "";
+          currentArtist = doc["artist"] | "";
+          currentDuration = doc["duration_ms"] | 1;
+          currentAlbumId = doc["album_id"] | "";
+          currentCoverUrl = doc["cover_url"] | "";
         }
 
         // Dead Reckoning Sync
-        // Only sync if significant drift or new track
+        // Only sync if significant drift, first poll, or new track
         long newProgress = currentProgress;
-        if (abs(newProgress - lastServerProgress) > 1000 ||
+        if (lastServerProgress < 0 ||
+            abs(newProgress - lastServerProgress) > 1000 ||
             newProgress < lastServerProgress) {
           lastServerProgress = newProgress;
           lastServerUpdateMillis = millis();
@@ -192,6 +286,11 @@ void getSpotifyCurrentData() {
       // Nothing playing
       isPlaying = false;
       currentSong = "Paused / Idle";
+      currentArtist = "";
+      currentAlbumId = "";
+      currentCoverUrl = "";
+      currentProgress = 0;
+      currentDuration = 1;
     } else {
       Serial.printf("[Spotify] API Error: %d\n", httpCode);
       // 401 = Unauthorized -> Maybe token revoked?
@@ -209,3 +308,4 @@ void loopSpotify() {
     lastPollTime = millis();
   }
 }
+#endif

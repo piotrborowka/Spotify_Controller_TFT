@@ -1,28 +1,32 @@
 #include "ConfigManager.h"
 #include "Globals.h"
+#include "RoundUI.h"
 #include "SpotifyManager.h"
 #include "UIManager.h"
 #include <Arduino.h>
-#include <SPI.h>
+#include <Arduino_GFX_Library.h>
+#include <Arduino_GC9B72.h>
+
+Arduino_DataBus *bus = new Arduino_ESP32SPI(TFT_DC, TFT_CS, TFT_SCLK, TFT_MOSI, GFX_NOT_DEFINED);
+Arduino_GFX *gfx = new Arduino_GC9B72(bus, TFT_RST, 0 /*rotation*/, false /*IPS*/, 360, 360);
+RoundUI ui;
 
 void setup() {
-  // HARDWARE SPI MAPPING (Critical for Display)
-  // CLK=4, MOSI=6, CS=7
-  SPI.begin(4, -1, 6, 7);
-
   Serial.begin(115200);
-  Serial.println("Starting ESP32 Spotify Display...");
+  Serial.println("Starting ESP32-C3 Spotify Display...");
 
-  // 1. Setup Display (Show logo or blank)
+  // 1. Setup Display (GC9B72 360x360)
   setupUI();
 
   // 2. Setup Config (WiFi + Keys)
   setupConfig();
 
+#if !DUMMY_TEST_MODE
   // NTP Setup (Turkey GMT+3)
   configTime(3 * 3600, 0, "pool.ntp.org", "time.nist.gov");
+#endif
 
-  // 3. Setup Inputs (Encoder) - ADDED THIS
+  // 3. Setup Inputs (KY-040 Encoder)
   setupInputs();
 
   // 4. Setup Spotify (Auth)
@@ -54,7 +58,7 @@ void loop() {
     lastInputTime = millis();
   }
 
-  // UI Loop (Needs to be fast, 60FPS)
+  // UI Loop (dirty-region updates)
   loopUI();
 
   // Spotify Loop (Polled every few seconds)
@@ -65,7 +69,4 @@ void loop() {
     saveConfig();
     shouldSaveConfig = false;
   }
-
-  // Handle WiFi Manager Portal (if active)
-  // currently blocking in setupConfig, avoiding complex non-blocking for now
 }

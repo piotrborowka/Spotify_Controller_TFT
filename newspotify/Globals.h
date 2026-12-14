@@ -1,9 +1,14 @@
-#ifndef GLOBALS_H
-#define GLOBALS_H
-
+#pragma once
 #include <Arduino.h>
-#include <U8g2lib.h>
+#include <Arduino_GFX_Library.h>
 #include <WebServer.h>
+
+// Set to 1 for offline UI/hardware testing without Wi-Fi or Relay; set to 0 for live mode
+#ifndef DUMMY_TEST_MODE
+#define DUMMY_TEST_MODE 1
+#endif
+
+class RoundUI;
 
 // ==========================================
 // UTILS
@@ -11,39 +16,33 @@
 extern WebServer server;
 
 // ==========================================
-// DISPLAY & PINS (ESP32-S3 N16R8)
+// DISPLAY & PINS (ESP32-C3 Super Mini + GC9B72)
 // ==========================================
-// U8g2 Constructor will be defined in .cpp
-extern U8G2_SSD1322_NHD_256X64_F_3W_HW_SPI u8g2;
+extern Arduino_GFX *gfx;
+extern RoundUI ui;
 
-// Pin Definitions
-// Pin Definitions (ESP32-S3 N16R8)
-// Matches dedoy_oled configuration
-#define OLED_CLK 4
-#define OLED_MOSI 6
-#define OLED_CS 7
-// OLED_DC Not used in 3-wire SPI (mapped to -1 or unused)
-#define OLED_RST 2
+// GC9B72 4-Wire SPI Pins (ESP32-C3 Safe GPIOs)
+#define TFT_SCLK 4
+#define TFT_MOSI 6
+#define TFT_CS   7
+#define TFT_DC   5
+#define TFT_RST  10
+#define TFT_BL   3
 
-#define ENC_CLK 1 // Updated from 18
-#define ENC_DT 3  // Updated from 17
-#define ENC_SW 5  // Updated from 16
-#define BAT_PIN                                                                \
-  4 // Shared with CLK? No, confirm this. BAT_PIN in dedoy_oled Globals.h is 0
-    // for S3?
-// Waiting, dedoy_oled Globals.h says BAT_PIN 0 for S3 (line 25).
+// KY-040 Rotary Encoder Pins
+#define ENC_CLK  0
+#define ENC_DT   1
+#define ENC_SW   20
 
 // ==========================================
 // SPOTIFY CONFIGURATION (RELAY FLOW)
 // ==========================================
-// We no longer store Client ID/Secret.
-// We only need the Relay URL and our unique deviceId.
-extern char relay_base_url[100];
+extern const char *relay_base_url;
 extern char device_id[32]; // Generated from MAC
 
 // The tokens we receive from Relay
-extern char spotify_refresh_token[512]; // Can be long
-extern char spotify_access_token[512];  // Access tokens are even longer
+extern char spotify_refresh_token[512];
+extern char spotify_access_token[512];
 
 // ==========================================
 // PLAYBACK STATE
@@ -51,6 +50,9 @@ extern char spotify_access_token[512];  // Access tokens are even longer
 extern String currentArtist;
 extern String currentSong;
 extern String currentAlbum;
+extern String currentAlbumId;
+extern String lastAlbumId;
+extern String currentCoverUrl;
 extern int currentDuration; // in milliseconds
 extern int currentProgress; // in milliseconds
 extern bool isPlaying;
@@ -84,5 +86,3 @@ extern AppMode currentMode;
 // Inputs
 void setupInputs();
 void handleInputs();
-
-#endif

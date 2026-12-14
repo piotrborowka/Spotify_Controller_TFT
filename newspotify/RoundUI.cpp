@@ -1,0 +1,378 @@
+#include "RoundUI.h"
+#include "Globals.h"
+#include <HTTPClient.h>
+#include <WiFiClientSecure.h>
+
+void RoundUI::begin(Arduino_GFX *display) {
+    _gfx = display;
+    pinMode(TFT_BL, OUTPUT);
+    setBrightness(115); // Safe default for ESP32-C3 3.3V LDO thermal headroom
+    _gfx->begin(20000000); // 20 MHz SPI (reduce to 12000000 if long jumper wires cause noise)
+    _gfx->fillScreen(COLOR_BG);
+}
+
+void RoundUI::setBrightness(uint8_t level) {
+    analogWrite(TFT_BL, level);
+}
+
+void RoundUI::invalidateCache() {
+    _lastTitle      = "";
+    _lastArtist     = "";
+    _hasPlayState   = false;
+    _lastArcAngle   = 185;
+    _lastElapsedStr = "";
+    _lastTotalStr   = "";
+    _lastClockTime  = "";
+    _lastClockDate  = "";
+    lastAlbumId     = "";
+}
+
+void RoundUI::drawStaticNowPlayingFrame() {
+    _gfx->fillScreen(COLOR_BG);
+
+    // Top curved background track (185 deg left -> 270 deg top -> 355 deg right)
+    _gfx->fillArc(180, 180, 156, 166, 185, 355, COLOR_TRACK_GREY);
+
+    // Spotify icon + NOW PLAYING header above album art
+    drawSpotifyBadge(180, 52);
+    _gfx->setTextSize(1);
+    _gfx->setTextColor(COLOR_SPOTIFY_GREEN, COLOR_BG);
+    const char *header = "NOW PLAYING";
+    int16_t headerX = 180 - (strlen(header) * 6) / 2;
+    _gfx->setCursor(headerX, 68);
+    _gfx->print(header);
+
+    // Default album art placeholder until stream completes
+    _gfx->fillRect(110, 88, 140, 140, COLOR_CARD_PLACEH);
+}
+
+void RoundUI::updateNowPlaying(
+    const String &title,
+    const String &artist,
+    bool isPlaying,
+    uint32_t progressMs,
+    uint32_t durationMs,
+    const String &albumId,
+    const String &coverUrl
+) {
+    drawTopProgressArc(progressMs, durationMs);
+    drawTimeLabels(progressMs, durationMs);
+
+    if (albumId.length() > 0 && albumId != lastAlbumId) {
+        lastAlbumId = albumId;
+        streamAlbumCover(coverUrl, 110, 88, 140);
+    }
+
+    if (title != _lastTitle || artist != _lastArtist) {
+        _lastTitle  = title;
+        _lastArtist = artist;
+        drawTrackMetadata(title, artist);
+    }
+
+    if (!_hasPlayState || isPlaying != _lastPlaying) {
+        _hasPlayState = true;
+        _lastPlaying  = isPlaying;
+        drawTransportControls(isPlaying);
+    }
+}
+
+void RoundUI::drawSpotifyBadge(int16_t cx, int16_t cy) {
+    _gfx->fillCircle(cx, cy, 10, COLOR_SPOTIFY_GREEN);
+    _gfx->drawFastHLine(cx - 5, cy - 3, 10, COLOR_BG);
+    _gfx->drawFastHLine(cx - 4, cy,     8,  COLOR_BG);
+    _gfx->drawFastHLine(cx - 3, cy + 3, 6,  COLOR_BG);
+}
+
+void RoundUI::drawTopProgressArc(uint32_t progressMs, uint32_t durationMs) {
+    if (durationMs == 0) durationMs = 1;
+    float ratio = constrain((float)progressMs / (float)durationMs, 0.0f, 1.0f);
+    int16_t targetAngle = 185 + (int16_t)(ratio * 170.0f);
+
+    if (targetAngle < _lastArcAngle) {
+        _gfx->fillArc(180, 180, 156, 166, 185, 355, COLOR_TRACK_GREY);
+        _lastArcAngle = 185;
+    }
+
+    if (targetAngle > _lastArcAngle) {
+        _gfx->fillArc(180, 180, 156, 166, _lastArcAngle, targetAngle, COLOR_SPOTIFY_GREEN);
+        _lastArcAngle = targetAngle;
+    }
+}
+
+void RoundUI::drawTimeLabels(uint32_t progressMs, uint32_t durationMs) {
+    String elapsed = formatMillis(progressMs);
+    String total   = formatMillis(durationMs);
+
+    _gfx->setTextSize(1);
+    _gfx->setTextColor(COLOR_TEXT_MUTED, COLOR_BG);
+
+    if (elapsed != _lastElapsedStr) {
+        _lastElapsedStr = elapsed;
+        _gfx->fillRect(14, 178, 36, 10, COLOR_BG);
+        _gfx->setCursor(16, 179);
+        _gfx->print(elapsed);
+    }
+
+    if (total != _lastTotalStr) {
+        _lastTotalStr = total;
+        _gfx->fillRect(310, 178, 36, 10, COLOR_BG);
+        int16_t totalX = 344 - (total.length() * 6);
+        _gfx->setCursor(totalX, 179);
+        _gfx->print(total);
+    }
+}
+
+void RoundUI::drawTrackMetadata(const String &title, const String &artist) {
+    _gfx->fillRect(45, 240, 270, 44, COLOR_BG);
+
+    String cleanTitle = fitText(title.length() ? title : "Not Playing", 21);
+    _gfx->setTextSize(2);
+    _gfx->setTextColor(COLOR_TEXT_WHITE, COLOR_BG);
+    int16_t titleX = 180 - (cleanTitle.length() * 12) / 2;
+    _gfx->setCursor(titleX, 242);
+    _gfx->print(cleanTitle);
+
+    String cleanArtist = fitText(artist, 36);
+    _gfx->setTextSize(1);
+    _gfx->setTextColor(COLOR_TEXT_MUTED, COLOR_BG);
+    int16_t artistX = 180 - (cleanArtist.length() * 6) / 2;
+    _gfx->setCursor(artistX, 266);
+    _gfx->print(cleanArtist);
+}
+
+void RoundUI::drawTransportControls(bool isPlaying) {
+    const int16_t cy = 310;
+    _gfx->fillRect(100, cy - 20, 160, 40, COLOR_BG);
+
+    // Previous Track Icon (<<)
+    _gfx->fillTriangle(128, cy, 136, cy - 6, 136, cy + 6, COLOR_TEXT_WHITE);
+    _gfx->fillTriangle(120, cy, 128, cy - 6, 128, cy + 6, COLOR_TEXT_WHITE);
+
+    // Center Green Ring (r = 16)
+    _gfx->drawCircle(180, cy, 16, COLOR_SPOTIFY_GREEN);
+    _gfx->drawCircle(180, cy, 15, COLOR_SPOTIFY_GREEN);
+
+    if (isPlaying) {
+        _gfx->fillRect(175, cy - 6, 3, 12, COLOR_SPOTIFY_GREEN);
+        _gfx->fillRect(182, cy - 6, 3, 12, COLOR_SPOTIFY_GREEN);
+    } else {
+        _gfx->fillTriangle(176, cy - 7, 176, cy + 7, 187, cy, COLOR_SPOTIFY_GREEN);
+    }
+
+    // Next Track Icon (>>)
+    _gfx->fillTriangle(232, cy, 224, cy - 6, 224, cy + 6, COLOR_TEXT_WHITE);
+    _gfx->fillTriangle(240, cy, 232, cy - 6, 232, cy + 6, COLOR_TEXT_WHITE);
+}
+
+void RoundUI::streamAlbumCover(const String &coverUrl, int16_t startX, int16_t startY, int16_t size) {
+    if (coverUrl.length() == 0 || size <= 0 || size > 200) {
+        _gfx->fillRect(startX, startY, size, size, COLOR_CARD_PLACEH);
+        return;
+    }
+
+    if (coverUrl.startsWith("dummy://")) {
+        int variant = coverUrl.substring(8).toInt();
+        uint16_t lineBuffer[200];
+        int16_t half = size / 2;
+        int32_t outerR2 = (int32_t)(half - 10) * (half - 10);
+        int32_t innerR2 = 14 * 14;
+
+        for (int16_t row = 0; row < size; row++) {
+            int16_t dy = row - half;
+            for (int16_t col = 0; col < size; col++) {
+                int16_t dx = col - half;
+                int32_t dist2 = (int32_t)dx * dx + (int32_t)dy * dy;
+                uint8_t r = 0, g = 0, b = 0;
+
+                if (variant % 3 == 0) {
+                    // Emerald & teal vinyl disc
+                    r = (uint8_t)(20 + (row * 30) / size);
+                    g = (uint8_t)(40 + (col * 140) / size);
+                    b = (uint8_t)(50 + (row * 90) / size);
+                    if (dist2 < outerR2 && dist2 > innerR2) {
+                        uint8_t groove = ((dist2 / 48) % 2) ? 28 : 16;
+                        r = groove;
+                        g = groove + 10;
+                        b = groove;
+                    } else if (dist2 <= innerR2) {
+                        r = 29; g = 185; b = 84; // Spotify green label
+                    }
+                } else if (variant % 3 == 1) {
+                    // Sunset orange-to-magenta gradient with ring
+                    r = (uint8_t)(210 - (row * 90) / size);
+                    g = (uint8_t)(60 + (col * 110) / size);
+                    b = (uint8_t)(70 + (row * 140) / size);
+                    if (dist2 < outerR2 && dist2 > (outerR2 - 900)) {
+                        r = 255; g = 235; b = 180;
+                    }
+                } else {
+                    // Deep indigo-to-cyan geometric wave
+                    r = (uint8_t)(25 + (col * 45) / size);
+                    g = (uint8_t)(40 + (row * 160) / size);
+                    b = (uint8_t)(130 + ((row + col) * 110) / (2 * size));
+                    if (((row + col) / 14) % 2 == 0 && dist2 < outerR2) {
+                        g = min(255, g + 35);
+                        b = min(255, b + 35);
+                    }
+                }
+
+                lineBuffer[col] = ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3);
+            }
+            _gfx->draw16bitRGBBitmap(startX, startY + row, lineBuffer, size, 1);
+        }
+        return;
+    }
+
+    WiFiClientSecure secureClient;
+    HTTPClient http;
+    String endpoint = String(relay_base_url) + "/cover.php?size=" + String(size) + "&url=" + coverUrl;
+    bool begun = false;
+    if (endpoint.startsWith("https://")) {
+        secureClient.setInsecure();
+        begun = http.begin(secureClient, endpoint);
+    } else {
+        begun = http.begin(endpoint);
+    }
+
+    if (!begun) {
+        _gfx->fillRect(startX, startY, size, size, COLOR_CARD_PLACEH);
+        return;
+    }
+
+    int httpCode = http.GET();
+
+    if (httpCode == HTTP_CODE_OK) {
+        NetworkClient *stream = http.getStreamPtr();
+        const size_t rowBytes = size * sizeof(uint16_t);
+        uint16_t lineBuffer[200];
+
+        for (int16_t row = 0; row < size; row++) {
+            size_t bytesRead = 0;
+            uint8_t *bufPtr = reinterpret_cast<uint8_t *>(lineBuffer);
+            unsigned long timeoutStart = millis();
+
+            while (bytesRead < rowBytes && (millis() - timeoutStart < 1500)) {
+                size_t avail = stream->available();
+                if (avail > 0) {
+                    int count = stream->readBytes(bufPtr + bytesRead, min(avail, rowBytes - bytesRead));
+                    if (count > 0) {
+                        bytesRead += count;
+                        timeoutStart = millis();
+                    }
+                } else {
+                    delay(1);
+                }
+            }
+
+            if (bytesRead == rowBytes) {
+                _gfx->draw16bitRGBBitmap(startX, startY + row, lineBuffer, size, 1);
+            } else {
+                break;
+            }
+        }
+    } else {
+        _gfx->fillRect(startX, startY, size, size, COLOR_CARD_PLACEH);
+    }
+    http.end();
+}
+
+void RoundUI::drawQRCodeScreen(const char *url, const char *subtitle) {
+    _gfx->fillScreen(COLOR_BG);
+
+    QRCode qrcode;
+    uint8_t qrcodeData[qrcode_getBufferSize(6)];
+    qrcode_initText(&qrcode, qrcodeData, 6, ECC_LOW, url);
+
+    const int16_t scale = 4;
+    const int16_t qrSize = qrcode.size * scale;
+    const int16_t startX = (360 - qrSize) / 2;
+    const int16_t startY = 82;
+
+    _gfx->fillRoundRect(startX - 10, startY - 10, qrSize + 20, qrSize + 20, 8, COLOR_TEXT_WHITE);
+
+    for (uint8_t y = 0; y < qrcode.size; y++) {
+        for (uint8_t x = 0; x < qrcode.size; x++) {
+            if (qrcode_getModule(&qrcode, x, y)) {
+                _gfx->fillRect(startX + x * scale, startY + y * scale, scale, scale, 0x0000);
+            }
+        }
+    }
+
+    _gfx->setTextSize(1);
+    _gfx->setTextColor(COLOR_SPOTIFY_GREEN, COLOR_BG);
+    int16_t subX = 180 - (strlen(subtitle) * 6) / 2;
+    _gfx->setCursor(subX, 275);
+    _gfx->print(subtitle);
+}
+
+void RoundUI::drawMenuScreen(const char *items[], uint8_t itemCount, uint8_t selectedIndex, const char *valueText) {
+    _gfx->fillScreen(COLOR_BG);
+    _gfx->drawCircle(180, 180, 168, COLOR_SPOTIFY_GREEN);
+
+    _gfx->setTextSize(2);
+    _gfx->setTextColor(COLOR_SPOTIFY_GREEN, COLOR_BG);
+    _gfx->setCursor(132, 52);
+    _gfx->print("SETTINGS");
+
+    const uint8_t maxVisible = 4;
+    uint8_t startIdx = 0;
+    if (itemCount > maxVisible && selectedIndex >= maxVisible) {
+        startIdx = selectedIndex - maxVisible + 1;
+    }
+    uint8_t endIdx = (uint8_t)min((int)itemCount, (int)(startIdx + maxVisible));
+
+    _gfx->setTextSize(2);
+    for (uint8_t i = startIdx; i < endIdx; i++) {
+        int16_t y = 105 + (i - startIdx) * 38;
+        if (i == selectedIndex) {
+            _gfx->fillRoundRect(68, y - 6, 224, 28, 6, COLOR_SPOTIFY_GREEN);
+            _gfx->setTextColor(0x0000, COLOR_SPOTIFY_GREEN);
+        } else {
+            _gfx->setTextColor(COLOR_TEXT_WHITE, COLOR_BG);
+        }
+        _gfx->setCursor(82, y);
+        _gfx->print(items[i]);
+    }
+
+    if (valueText && strlen(valueText) > 0) {
+        _gfx->setTextSize(2);
+        _gfx->setTextColor(COLOR_TEXT_MUTED, COLOR_BG);
+        int16_t valX = 180 - (strlen(valueText) * 12) / 2;
+        _gfx->setCursor(valX, 285);
+        _gfx->print(valueText);
+    }
+}
+
+void RoundUI::updateScreensaverClock(const String &timeStr, const String &dateStr) {
+    if (timeStr == _lastClockTime && dateStr == _lastClockDate)
+        return;
+    _lastClockTime = timeStr;
+    _lastClockDate = dateStr;
+    _gfx->fillScreen(0x0000);
+
+    _gfx->setTextSize(4);
+    _gfx->setTextColor(COLOR_SPOTIFY_GREEN, 0x0000);
+    int16_t timeX = (_gfx->width() - timeStr.length() * 24) / 2;
+    _gfx->setCursor(timeX, 145);
+    _gfx->print(timeStr);
+
+    _gfx->setTextSize(2);
+    _gfx->setTextColor(COLOR_TEXT_MUTED, 0x0000);
+    int16_t dateX = (_gfx->width() - dateStr.length() * 12) / 2;
+    _gfx->setCursor(dateX, 193);
+    _gfx->print(dateStr);
+}
+
+String RoundUI::formatMillis(uint32_t ms) {
+    uint32_t totalSec = ms / 1000;
+    uint32_t mins = totalSec / 60;
+    uint32_t secs = totalSec % 60;
+    char buf[12];
+    snprintf(buf, sizeof(buf), "%lu:%02lu", (unsigned long)mins, (unsigned long)secs);
+    return String(buf);
+}
+
+String RoundUI::fitText(const String &text, uint8_t maxChars) {
+    if (text.length() <= maxChars) return text;
+    return text.substring(0, maxChars - 2) + "..";
+}

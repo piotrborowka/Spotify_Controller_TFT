@@ -1,13 +1,15 @@
 #include "ConfigManager.h"
 #include "Globals.h"
+#include "RoundUI.h"
 #include "UIManager.h"
 #include <ArduinoJson.h>
-#include <FFat.h>
 #include <HTTPClient.h>
+#include <LittleFS.h>
 #include <WiFi.h>
+#include <WiFiClientSecure.h>
 #include <WiFiManager.h>
 
-#define FILESYSTEM FFat
+#define FILESYSTEM LittleFS
 
 void saveConfigCallback() {
   Serial.println("Should save config");
@@ -21,23 +23,23 @@ void loadConfig() {
       Serial.println("reading config file");
       File configFile = FILESYSTEM.open("/config.json", "r");
       if (configFile) {
-        DynamicJsonDocument json(1024);
+        JsonDocument json;
         DeserializationError error = deserializeJson(json, configFile);
         configFile.close();
 
         if (!error) {
           Serial.println("\nparsed json");
-          if (json.containsKey("spotify_refresh_token")) {
+          if (!json["spotify_refresh_token"].isNull()) {
             strncpy(spotify_refresh_token, json["spotify_refresh_token"], 510);
             spotify_refresh_token[510] = 0;
           }
-          if (json.containsKey("artist_size"))
+          if (!json["artist_size"].isNull())
             strlcpy(artist_size, json["artist_size"], sizeof(artist_size));
-          if (json.containsKey("song_size"))
+          if (!json["song_size"].isNull())
             strlcpy(song_size, json["song_size"], sizeof(song_size));
-          if (json.containsKey("screensaverTimeout"))
+          if (!json["screensaverTimeout"].isNull())
             screensaverTimeout = json["screensaverTimeout"];
-          if (json.containsKey("currentBrightness"))
+          if (!json["currentBrightness"].isNull())
             currentBrightness = json["currentBrightness"];
         } else {
           Serial.println("failed to load json config");
@@ -51,8 +53,11 @@ void loadConfig() {
 
 void saveConfig() {
   Serial.println("saving config");
-  DynamicJsonDocument json(1024);
-  json["spotify_refresh_token"] = spotify_refresh_token;
+  JsonDocument json;
+  json["spotify_refresh_token"] =
+      (strcmp(spotify_refresh_token, "DUMMY_REFRESH_TOKEN") == 0)
+          ? ""
+          : spotify_refresh_token;
   json["artist_size"] = artist_size;
   json["song_size"] = song_size;
   json["screensaverTimeout"] = screensaverTimeout;
@@ -61,6 +66,7 @@ void saveConfig() {
   File configFile = FILESYSTEM.open("/config.json", "w");
   if (!configFile) {
     Serial.println("failed to open config file for writing");
+    return;
   }
   serializeJson(json, configFile);
   configFile.close();
@@ -87,25 +93,34 @@ void resetConfig() {
 }
 
 void pollRelayForToken() {
-  HTTPClient http;
   String pollUrl =
       String(relay_base_url) + "/poll.php?device_id=" + String(device_id);
+  String loginUrl =
+      String(relay_base_url) + "/login.php?device_id=" + String(device_id);
+
+  // Draw QR code once to avoid full-screen flicker during polling
+  drawQR(loginUrl);
 
   while (true) {
-    // 1. Draw QR Code
-    String loginUrl =
-        String(relay_base_url) + "/login.php?device_id=" + String(device_id);
-    drawQR(loginUrl);
+    WiFiClientSecure secureClient;
+    HTTPClient http;
+    bool begun = false;
+    if (pollUrl.startsWith("https://")) {
+      secureClient.setInsecure();
+      begun = http.begin(secureClient, pollUrl);
+    } else {
+      begun = http.begin(pollUrl);
+    }
 
     // 2. Poll Server
-    if (http.begin(pollUrl)) {
+    if (begun) {
       int httpCode = http.GET();
       if (httpCode == 200) {
         String response = http.getString();
-        DynamicJsonDocument doc(2048);
+        JsonDocument doc;
         deserializeJson(doc, response);
 
-        if (doc.containsKey("refresh_token")) {
+        if (!doc["refresh_token"].isNull()) {
           // SUCCESS!
           const char *rt = doc["refresh_token"];
           strncpy(spotify_refresh_token, rt, 510);
@@ -136,7 +151,16 @@ void setupConfig() {
   loadConfig();
 
   // Apply loaded brightness immediately
-  u8g2.setContrast(currentBrightness);
+  ui.setBrightness(currentBrightness);
+  lastInputTime = millis();
+
+#if DUMMY_TEST_MODE
+  Serial.println("[DUMMY] Offline test mode enabled - skipping WiFi & Relay.");
+  if (strlen(spotify_refresh_token) < 10) {
+    strcpy(spotify_refresh_token, "DUMMY_REFRESH_TOKEN");
+  }
+  return;
+#endif
 
   // 2. Connect WiFi
   WiFiManager wifiManager;

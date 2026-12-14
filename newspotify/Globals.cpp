@@ -1,12 +1,9 @@
 #include "Globals.h"
 
-// Initialize Display (HW SPI for performance, matches dedoy_oled)
-U8G2_SSD1322_NHD_256X64_F_3W_HW_SPI u8g2(U8G2_R0, OLED_CS, OLED_RST);
-
 WebServer server(80);
 
 // Spotify Config
-char relay_base_url[100] = "https://sptfy.belekonline.com";
+const char *relay_base_url = "https://example.relay.com";
 char device_id[32] = "";
 
 char spotify_refresh_token[512] = "";
@@ -16,6 +13,9 @@ char spotify_access_token[512] = "";
 String currentArtist = "Spotify";
 String currentSong = "Waiting...";
 String currentAlbum = "";
+String currentAlbumId = "";
+String lastAlbumId = "";
+String currentCoverUrl = "";
 int currentDuration = 0;
 int currentProgress = 0;
 bool isPlaying = false;
@@ -30,11 +30,10 @@ int batteryPercent = 100;
 AppMode currentMode = MODE_PLAYING;
 
 // Settings Defaults
-// Settings Defaults
 char artist_size[10] = "medium";
 char song_size[10] = "small";
 int screensaverTimeout = 15000; // 15s default
-int currentBrightness = 255;
+int currentBrightness = 115;    // Safe default for ESP32-C3 3.3V LDO thermal headroom
 unsigned long lastInputTime = 0;
 
 // Menu Definition

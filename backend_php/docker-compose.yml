@@ -2,7 +2,7 @@
 
 services:
   spotify-relay:
-    image: php:8.2-apache
+    build: .
     container_name: spotify-relay
     restart: unless-stopped
     ports:
@@ -12,9 +12,9 @@ services:
     environment:
       - TZ=Europe/Istanbul
 
-# KURULUM NOTLARI:
-# 1. Bu dosyayı Portainer -> Stacks -> Add Stack kısmına yapıştırın.
-# 2. Sunucunuzda bir klasör açın (örn: /opt/spotify-relay)
-# 3. Hazırladığım php dosyalarını (config.php, login.php vs.) bu klasörün içine atın.
-# 4. 'volumes' kısmındaki './html' yolunu, sunucudaki klasör yoluyla değiştirin (örn: /opt/spotify-relay)
-# 5. tokens klasörüne yazma izni vermeyi unutmayın (chmod 777 tokens)
+# INSTALLATION NOTES:
+# 1. Paste this file in Portainer -> Stacks -> Add Stack.
+# 2. Create a folder on your server (e.g. /opt/spotify-relay).
+# 3. Put the PHP files (config.php, login.php, etc.) in this folder.
+# 4. Replace the './html' path in the 'volumes' section with the folder path on your server (e.g. /opt/spotify-relay).
+# 5. Do not forget to grant write permissions to the tokens folder (chmod 777 tokens).
