@@ -10,19 +10,147 @@ bool wasQrDisplayed = false;
 int lastMenuIndex = -1;
 String lastMenuValue = "";
 unsigned long lastClockFrame = 0;
+unsigned long lastStatusFrame = 0;
 unsigned long lastPlayingFrame = 0;
+String lastNetworkStatusRows[5];
+String lastSpotifyStatusRows[2];
+
+String getBuildDate() {
+  static const char *months[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                                 "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+  int month = 1;
+  for (int i = 0; i < 12; ++i) {
+    if (strncmp(__DATE__, months[i], 3) == 0) {
+      month = i + 1;
+      break;
+    }
+  }
+
+  char date[11];
+  snprintf(date, sizeof(date), "%02d/%02d/%04d", atoi(__DATE__ + 4), month,
+           atoi(__DATE__ + 7));
+  return String(date);
+}
 
 String getCurrentMenuValue() {
   String label = String(menuItems[menuIndex]);
   if (label == "Brightness")
     return String(map(currentBrightness, 0, 255, 0, 100)) + "%";
-  if (label == "Artist Font")
-    return String(artist_size);
-  if (label == "Song Font")
-    return String(song_size);
   if (label == "Screensaver")
     return String(screensaverTimeout / 1000) + "s";
   return "";
+}
+
+void drawStatusFrame(const char *title) {
+  if (!gfx)
+    return;
+
+  gfx->fillScreen(COLOR_BG);
+  gfx->drawCircle(180, 180, 168, COLOR_SPOTIFY_GREEN);
+  gfx->setTextSize(2);
+  gfx->setTextColor(COLOR_SPOTIFY_GREEN, COLOR_BG);
+  gfx->setCursor(180 - (strlen(title) * 12) / 2, 58);
+  gfx->print(title);
+
+  gfx->setTextSize(1);
+  gfx->setTextColor(COLOR_TEXT_MUTED, COLOR_BG);
+  gfx->setCursor(104, 280);
+  gfx->print("Press button to return");
+}
+
+void drawStatusRow(int16_t y, const String &text, String &lastText,
+                   bool forceRedraw) {
+  if (!forceRedraw && text == lastText)
+    return;
+
+  lastText = text;
+  gfx->fillRect(64, y - 2, 280, 14, COLOR_BG);
+  gfx->setTextSize(1);
+  gfx->setTextColor(COLOR_TEXT_WHITE, COLOR_BG);
+  gfx->setCursor(72, y);
+  gfx->print(text);
+}
+
+void drawNetworkStatus(bool drawFrame) {
+  if (!gfx)
+    return;
+
+  if (drawFrame)
+    drawStatusFrame("WI-FI / NTP");
+
+#if DUMMY_TEST_MODE
+  drawStatusRow(112, "Wi-Fi: Disabled (dummy)", lastNetworkStatusRows[0],
+                drawFrame);
+  drawStatusRow(140, "IP: --", lastNetworkStatusRows[1], drawFrame);
+  drawStatusRow(168, "Signal: --", lastNetworkStatusRows[2], drawFrame);
+  drawStatusRow(196, "NTP: Disabled (dummy)", lastNetworkStatusRows[3],
+                drawFrame);
+#else
+  const bool connected = WiFi.status() == WL_CONNECTED;
+  String wifiStatus = "Wi-Fi: ";
+  wifiStatus += connected ? "Connected" : "Disconnected";
+  drawStatusRow(112, wifiStatus, lastNetworkStatusRows[0], drawFrame);
+
+  String ssid = "SSID: ";
+  ssid += connected ? WiFi.SSID() : String("--");
+  drawStatusRow(140, ssid, lastNetworkStatusRows[1], drawFrame);
+
+  String ip = "IP: ";
+  ip += connected ? WiFi.localIP().toString() : String("--");
+  drawStatusRow(168, ip, lastNetworkStatusRows[2], drawFrame);
+
+  String signal = "Signal: ";
+  if (connected) {
+    signal += String(WiFi.RSSI()) + " dBm";
+  } else {
+    signal += "--";
+  }
+  drawStatusRow(196, signal, lastNetworkStatusRows[3], drawFrame);
+
+  struct tm timeinfo;
+  drawStatusRow(224, getLocalTime(&timeinfo, 0) ? "NTP: Synced"
+                                                 : "NTP: Not synced",
+                lastNetworkStatusRows[4], drawFrame);
+#endif
+}
+
+void drawSpotifyApiStatus(bool drawFrame) {
+  if (!gfx)
+    return;
+
+  if (drawFrame)
+    drawStatusFrame("SPOTIFY API");
+
+  String apiStatus;
+  String latency;
+#if DUMMY_TEST_MODE
+  apiStatus = "API: Disabled (dummy mode)";
+  latency = "Latency: --";
+#else
+  if (strlen(spotify_access_token) < 10) {
+    apiStatus = "API: No access token";
+    latency = "Latency: --";
+  } else if (!spotifyApiHasResult) {
+    apiStatus = "API: Waiting for poll";
+    latency = "Latency: --";
+  } else {
+    apiStatus = "API: ";
+    if (spotifyApiLastStatus == 200)
+      apiStatus += "OK (200)";
+    else if (spotifyApiLastStatus == 204)
+      apiStatus += "No playback (204)";
+    else if (spotifyApiLastStatus > 0) {
+      apiStatus += "HTTP ";
+      apiStatus += String(spotifyApiLastStatus);
+    } else {
+      apiStatus += "No response";
+    }
+    latency = "Latency: ";
+    latency += String(spotifyApiLastLatencyMs) + " ms";
+  }
+#endif
+  drawStatusRow(126, apiStatus, lastSpotifyStatusRows[0], drawFrame);
+  drawStatusRow(158, latency, lastSpotifyStatusRows[1], drawFrame);
 }
 } // namespace
 
@@ -101,6 +229,8 @@ void drawInfo() {
 
 void setupUI() {
   ui.begin(gfx);
+  ui.drawBootSplash();
+  ui.invalidateCache();
   ui.drawStaticNowPlayingFrame();
   lastRenderedMode = MODE_PLAYING;
   wasQrDisplayed = false;
@@ -141,6 +271,30 @@ void loopUI() {
     break;
   }
 
+  case MODE_NETWORK_STATUS: {
+    bool drawFrame =
+        lastRenderedMode != MODE_NETWORK_STATUS || wasQrDisplayed;
+    if (drawFrame || millis() - lastStatusFrame >= 1000) {
+      drawNetworkStatus(drawFrame);
+      lastStatusFrame = millis();
+      lastRenderedMode = MODE_NETWORK_STATUS;
+      wasQrDisplayed = false;
+    }
+    break;
+  }
+
+  case MODE_SPOTIFY_STATUS: {
+    bool drawFrame =
+        lastRenderedMode != MODE_SPOTIFY_STATUS || wasQrDisplayed;
+    if (drawFrame || millis() - lastStatusFrame >= 1000) {
+      drawSpotifyApiStatus(drawFrame);
+      lastStatusFrame = millis();
+      lastRenderedMode = MODE_SPOTIFY_STATUS;
+      wasQrDisplayed = false;
+    }
+    break;
+  }
+
   case MODE_CONFIG: {
     if (lastRenderedMode != MODE_CONFIG || wasQrDisplayed) {
       String qrUrl =
@@ -169,7 +323,7 @@ void loopUI() {
         char tBuf[10];
         char dBuf[16];
         strftime(tBuf, sizeof(tBuf), "%H:%M", &timeinfo);
-        strftime(dBuf, sizeof(dBuf), "%a %b %d", &timeinfo);
+        strftime(dBuf, sizeof(dBuf), "%d/%m/%Y", &timeinfo);
         timeStr = String(tBuf);
         dateStr = String(dBuf);
       } else {
@@ -181,7 +335,7 @@ void loopUI() {
         snprintf(tBuf, sizeof(tBuf), "%02lu:%02lu", (unsigned long)hh,
                  (unsigned long)mm);
         timeStr = String(tBuf);
-        dateStr = "Dummy Clock";
+        dateStr = getBuildDate();
 #endif
       }
       ui.updateScreensaverClock(timeStr, dateStr);

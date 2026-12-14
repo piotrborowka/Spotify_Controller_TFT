@@ -23,6 +23,9 @@ bool isPlaying = false;
 // Interpolation
 unsigned long lastServerUpdateMillis = 0;
 long lastServerProgress = -1;
+int spotifyApiLastStatus = 0;
+uint32_t spotifyApiLastLatencyMs = 0;
+bool spotifyApiHasResult = false;
 
 // System
 bool shouldSaveConfig = false;
@@ -30,15 +33,13 @@ int batteryPercent = 100;
 AppMode currentMode = MODE_PLAYING;
 
 // Settings Defaults
-char artist_size[10] = "medium";
-char song_size[10] = "small";
 int screensaverTimeout = 15000; // 15s default
 int currentBrightness = 115;    // Safe default for ESP32-C3 3.3V LDO thermal headroom
 unsigned long lastInputTime = 0;
 
 // Menu Definition
-const char *menuItems[] = {"Artist Font",   "Song Font", "Brightness",
-                           "Screensaver",   "Info",      "Reboot",
+const char *menuItems[] = {"Brightness", "Screensaver", "Info",
+                           "Wi-Fi / NTP", "Spotify API", "Reboot",
                            "Factory Reset", "Exit"};
 int menuLen = 8;
 int menuIndex = 0;

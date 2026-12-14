@@ -33,10 +33,6 @@ void loadConfig() {
             strncpy(spotify_refresh_token, json["spotify_refresh_token"], 510);
             spotify_refresh_token[510] = 0;
           }
-          if (!json["artist_size"].isNull())
-            strlcpy(artist_size, json["artist_size"], sizeof(artist_size));
-          if (!json["song_size"].isNull())
-            strlcpy(song_size, json["song_size"], sizeof(song_size));
           if (!json["screensaverTimeout"].isNull())
             screensaverTimeout = json["screensaverTimeout"];
           if (!json["currentBrightness"].isNull())
@@ -58,8 +54,6 @@ void saveConfig() {
       (strcmp(spotify_refresh_token, "DUMMY_REFRESH_TOKEN") == 0)
           ? ""
           : spotify_refresh_token;
-  json["artist_size"] = artist_size;
-  json["song_size"] = song_size;
   json["screensaverTimeout"] = screensaverTimeout;
   json["currentBrightness"] = currentBrightness;
 

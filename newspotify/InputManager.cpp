@@ -96,7 +96,8 @@ void handleInputs() {
     Serial.println("LONG PRESS");
 
     if (currentMode == MODE_MENU || currentMode == MODE_INFO ||
-        currentMode == MODE_CONFIG) {
+        currentMode == MODE_CONFIG || currentMode == MODE_NETWORK_STATUS ||
+        currentMode == MODE_SPOTIFY_STATUS) {
       currentMode = MODE_PLAYING; // Exit
     } else {
       currentMode = MODE_MENU; // Enter Menu
@@ -126,23 +127,11 @@ void handleInputs() {
 #endif
       else if (item == "Info")
         currentMode = MODE_INFO;
-      else if (item == "Artist Font") {
-        if (String(artist_size) == "small")
-          strcpy(artist_size, "medium");
-        else if (String(artist_size) == "medium")
-          strcpy(artist_size, "large");
-        else
-          strcpy(artist_size, "small");
-        saveConfig();
-      } else if (item == "Song Font") {
-        if (String(song_size) == "small")
-          strcpy(song_size, "medium");
-        else if (String(song_size) == "medium")
-          strcpy(song_size, "large");
-        else
-          strcpy(song_size, "small");
-        saveConfig();
-      } else if (item == "Brightness") {
+      else if (item == "Wi-Fi / NTP")
+        currentMode = MODE_NETWORK_STATUS;
+      else if (item == "Spotify API")
+        currentMode = MODE_SPOTIFY_STATUS;
+      else if (item == "Brightness") {
         currentBrightness += 51;
         if (currentBrightness > 255)
           currentBrightness = 51;
@@ -159,7 +148,9 @@ void handleInputs() {
           screensaverTimeout = 5000;
         saveConfig();
       }
-    } else if (currentMode == MODE_INFO || currentMode == MODE_CONFIG) {
+    } else if (currentMode == MODE_INFO || currentMode == MODE_CONFIG ||
+               currentMode == MODE_NETWORK_STATUS ||
+               currentMode == MODE_SPOTIFY_STATUS) {
       currentMode = MODE_MENU; // Back to Menu
     }
   }

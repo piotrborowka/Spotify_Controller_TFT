@@ -40,9 +40,9 @@ extern RoundUI ui;
 #define ENC_SW 20
 #endif
 
-// Set ENC_DIR_SIGN to -1 if the physical rotation directions are inverted.
+// Set ENC_DIR_SIGN to 1 if this encoder's physical direction is inverted.
 #ifndef ENC_DIR_SIGN
-#define ENC_DIR_SIGN 1
+#define ENC_DIR_SIGN -1
 #endif
 // Use 4 for full-step KY-040 encoders or 2 for half-step variants.
 #ifndef ENC_STEPS_PER_DETENT
@@ -75,6 +75,9 @@ extern bool isPlaying;
 // Interpolation / Dead Reckoning
 extern unsigned long lastServerUpdateMillis; // Time when we received data
 extern long lastServerProgress;              // Value received from server
+extern int spotifyApiLastStatus;
+extern uint32_t spotifyApiLastLatencyMs;
+extern bool spotifyApiHasResult;
 
 // ==========================================
 // SYSTEM STATE
@@ -84,8 +87,6 @@ extern int batteryPercent;
 extern unsigned long lastInputTime;
 
 // Configurable Settings
-extern char artist_size[10];
-extern char song_size[10];
 extern int screensaverTimeout;
 extern int currentBrightness;
 
@@ -95,7 +96,15 @@ extern int menuLen;
 extern const char *menuItems[];
 
 // UI Modes
-enum AppMode { MODE_CLOCK, MODE_PLAYING, MODE_MENU, MODE_INFO, MODE_CONFIG };
+enum AppMode {
+  MODE_CLOCK,
+  MODE_PLAYING,
+  MODE_MENU,
+  MODE_INFO,
+  MODE_CONFIG,
+  MODE_NETWORK_STATUS,
+  MODE_SPOTIFY_STATUS
+};
 extern AppMode currentMode;
 
 // Inputs

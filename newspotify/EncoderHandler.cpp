@@ -36,16 +36,19 @@ static void IRAM_ATTR encoderISR() {
 
     uint8_t idx = (s_prevState << 2) | currState;
     int8_t delta = ENC_TRANSITION_TABLE[idx];
+    uint8_t changedBits = s_prevState ^ currState;
     s_prevState = currState;
 
-    if (delta != 0) {
+    if (changedBits == 0b11) {
+        s_subSteps = 0;
+    } else if (changedBits != 0) {
         s_subSteps = s_subSteps + delta;
         if (s_subSteps >= ENC_STEPS_PER_DETENT) {
             s_detents = s_detents + ENC_DIR_SIGN;
-            s_subSteps = 0;
+            s_subSteps = s_subSteps - ENC_STEPS_PER_DETENT;
         } else if (s_subSteps <= -ENC_STEPS_PER_DETENT) {
             s_detents = s_detents - ENC_DIR_SIGN;
-            s_subSteps = 0;
+            s_subSteps = s_subSteps + ENC_STEPS_PER_DETENT;
         }
     }
 
@@ -77,7 +80,6 @@ int16_t EncoderHandler::consumeDetents() {
 
 void EncoderHandler::reset() {
     portENTER_CRITICAL(&s_encMux);
-    s_subSteps = 0;
     s_detents  = 0;
     portEXIT_CRITICAL(&s_encMux);
 }

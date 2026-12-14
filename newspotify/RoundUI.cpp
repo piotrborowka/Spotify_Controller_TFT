@@ -3,6 +3,26 @@
 #include <HTTPClient.h>
 #include <WiFiClientSecure.h>
 
+namespace {
+void drawLeftTriangle(Arduino_GFX *gfx, int16_t tipX, int16_t baseX,
+                      int16_t cy, int16_t halfHeight, uint16_t color) {
+    const int16_t width = baseX - tipX;
+    for (int16_t dy = -halfHeight; dy <= halfHeight; ++dy) {
+        int16_t inset = abs(dy) * width / halfHeight;
+        gfx->fillRect(tipX + inset, cy + dy - 1, width - inset + 1, 2, color);
+    }
+}
+
+void drawRightTriangle(Arduino_GFX *gfx, int16_t baseX, int16_t tipX,
+                       int16_t cy, int16_t halfHeight, uint16_t color) {
+    const int16_t width = tipX - baseX;
+    for (int16_t dy = -halfHeight; dy <= halfHeight; ++dy) {
+        int16_t inset = abs(dy) * width / halfHeight;
+        gfx->fillRect(baseX, cy + dy - 1, width - inset + 1, 2, color);
+    }
+}
+} // namespace
+
 void RoundUI::begin(Arduino_GFX *display) {
     _gfx = display;
     pinMode(TFT_BL, OUTPUT);
@@ -15,9 +35,47 @@ void RoundUI::setBrightness(uint8_t level) {
     analogWrite(TFT_BL, level);
 }
 
+void RoundUI::drawBootSplash() {
+    _gfx->fillScreen(COLOR_BG);
+    _gfx->drawCircle(180, 180, 168, COLOR_SPOTIFY_GREEN);
+
+    const char *title = "ESP_SpotifyController";
+    _gfx->setTextSize(2);
+    _gfx->setTextColor(COLOR_SPOTIFY_GREEN, COLOR_BG);
+    _gfx->setCursor((_gfx->width() - strlen(title) * 12) / 2, 142);
+    _gfx->print(title);
+
+    const char *author = "by CodingWords";
+    _gfx->setTextSize(1);
+    _gfx->setTextColor(COLOR_TEXT_MUTED, COLOR_BG);
+    _gfx->setCursor((_gfx->width() - strlen(author) * 6) / 2 + 60, 174);
+    _gfx->print(author);
+
+    const int16_t barX = 48;
+    const int16_t barY = 205;
+    const int16_t barWidth = 264;
+    _gfx->drawRoundRect(barX, barY, barWidth, 10, 5, COLOR_TRACK_GREY);
+    const unsigned long splashDuration = 4000;
+    unsigned long startTime = millis();
+    int16_t lastProgress = 0;
+    while (millis() - startTime < splashDuration) {
+        int16_t progress = (int16_t)((millis() - startTime) *
+                                     (barWidth - 4) / splashDuration);
+        if (progress > lastProgress) {
+            _gfx->fillRoundRect(barX + 2, barY + 2, progress, 6, 3,
+                                COLOR_SPOTIFY_GREEN);
+            lastProgress = progress;
+        }
+        delay(20);
+    }
+    _gfx->fillRoundRect(barX + 2, barY + 2, barWidth - 4, 6, 3,
+                        COLOR_SPOTIFY_GREEN);
+}
+
 void RoundUI::invalidateCache() {
     _lastTitle      = "";
     _lastArtist     = "";
+    _lastProgressAlbumId = "";
     _hasPlayState   = false;
     _lastArcAngle   = 185;
     _lastElapsedStr = "";
@@ -55,8 +113,13 @@ void RoundUI::updateNowPlaying(
     const String &albumId,
     const String &coverUrl
 ) {
-    drawTopProgressArc(progressMs, durationMs);
-    drawTimeLabels(progressMs, durationMs);
+    bool trackChanged = title != _lastTitle || artist != _lastArtist ||
+                        albumId != _lastProgressAlbumId;
+    if (trackChanged)
+        _lastProgressAlbumId = albumId;
+
+    bool arcRedrawn = drawTopProgressArc(progressMs, durationMs, trackChanged);
+    drawTimeLabels(progressMs, durationMs, arcRedrawn);
 
     if (albumId.length() > 0 && albumId != lastAlbumId) {
         lastAlbumId = albumId;
@@ -83,37 +146,46 @@ void RoundUI::drawSpotifyBadge(int16_t cx, int16_t cy) {
     _gfx->drawFastHLine(cx - 3, cy + 3, 6,  COLOR_BG);
 }
 
-void RoundUI::drawTopProgressArc(uint32_t progressMs, uint32_t durationMs) {
+bool RoundUI::drawTopProgressArc(uint32_t progressMs, uint32_t durationMs,
+                                 bool forceRedraw) {
     if (durationMs == 0) durationMs = 1;
     float ratio = constrain((float)progressMs / (float)durationMs, 0.0f, 1.0f);
     int16_t targetAngle = 185 + (int16_t)(ratio * 170.0f);
 
-    if (targetAngle < _lastArcAngle) {
-        _gfx->fillArc(180, 180, 156, 166, 185, 355, COLOR_TRACK_GREY);
-        _lastArcAngle = 185;
-    }
+    if (!forceRedraw && targetAngle == _lastArcAngle)
+        return false;
 
-    if (targetAngle > _lastArcAngle) {
-        _gfx->fillArc(180, 180, 156, 166, _lastArcAngle, targetAngle, COLOR_SPOTIFY_GREEN);
-        _lastArcAngle = targetAngle;
+    if (forceRedraw || targetAngle < _lastArcAngle) {
+        _gfx->fillArc(180, 180, 152, 170, 183, 357, COLOR_BG);
+        _gfx->fillArc(180, 180, 156, 166, 185, 355, COLOR_TRACK_GREY);
+        if (targetAngle > 185)
+            _gfx->fillArc(180, 180, 156, 166, 185, targetAngle,
+                          COLOR_SPOTIFY_GREEN);
+    } else if (targetAngle > _lastArcAngle) {
+        int16_t startAngle = max(185, _lastArcAngle - 2);
+        _gfx->fillArc(180, 180, 156, 166, startAngle, targetAngle,
+                      COLOR_SPOTIFY_GREEN);
     }
+    _lastArcAngle = targetAngle;
+    return true;
 }
 
-void RoundUI::drawTimeLabels(uint32_t progressMs, uint32_t durationMs) {
+void RoundUI::drawTimeLabels(uint32_t progressMs, uint32_t durationMs,
+                             bool forceRedraw) {
     String elapsed = formatMillis(progressMs);
     String total   = formatMillis(durationMs);
 
     _gfx->setTextSize(1);
     _gfx->setTextColor(COLOR_TEXT_MUTED, COLOR_BG);
 
-    if (elapsed != _lastElapsedStr) {
+    if (forceRedraw || elapsed != _lastElapsedStr) {
         _lastElapsedStr = elapsed;
         _gfx->fillRect(14, 178, 36, 10, COLOR_BG);
         _gfx->setCursor(16, 179);
         _gfx->print(elapsed);
     }
 
-    if (total != _lastTotalStr) {
+    if (forceRedraw || total != _lastTotalStr) {
         _lastTotalStr = total;
         _gfx->fillRect(310, 178, 36, 10, COLOR_BG);
         int16_t totalX = 344 - (total.length() * 6);
@@ -144,24 +216,21 @@ void RoundUI::drawTransportControls(bool isPlaying) {
     const int16_t cy = 310;
     _gfx->fillRect(100, cy - 20, 160, 40, COLOR_BG);
 
-    // Previous Track Icon (<<)
-    _gfx->fillTriangle(128, cy, 136, cy - 6, 136, cy + 6, COLOR_TEXT_WHITE);
-    _gfx->fillTriangle(120, cy, 128, cy - 6, 128, cy + 6, COLOR_TEXT_WHITE);
+    drawLeftTriangle(_gfx, 120, 128, cy, 6, COLOR_TEXT_WHITE);
+    drawLeftTriangle(_gfx, 128, 136, cy, 6, COLOR_TEXT_WHITE);
 
-    // Center Green Ring (r = 16)
-    _gfx->drawCircle(180, cy, 16, COLOR_SPOTIFY_GREEN);
-    _gfx->drawCircle(180, cy, 15, COLOR_SPOTIFY_GREEN);
+    _gfx->fillCircle(180, cy, 16, COLOR_SPOTIFY_GREEN);
+    _gfx->fillCircle(180, cy, 12, COLOR_BG);
 
     if (isPlaying) {
         _gfx->fillRect(175, cy - 6, 3, 12, COLOR_SPOTIFY_GREEN);
         _gfx->fillRect(182, cy - 6, 3, 12, COLOR_SPOTIFY_GREEN);
     } else {
-        _gfx->fillTriangle(176, cy - 7, 176, cy + 7, 187, cy, COLOR_SPOTIFY_GREEN);
+        drawRightTriangle(_gfx, 176, 187, cy, 7, COLOR_SPOTIFY_GREEN);
     }
 
-    // Next Track Icon (>>)
-    _gfx->fillTriangle(232, cy, 224, cy - 6, 224, cy + 6, COLOR_TEXT_WHITE);
-    _gfx->fillTriangle(240, cy, 232, cy - 6, 232, cy + 6, COLOR_TEXT_WHITE);
+    drawRightTriangle(_gfx, 224, 232, cy, 6, COLOR_TEXT_WHITE);
+    drawRightTriangle(_gfx, 232, 240, cy, 6, COLOR_TEXT_WHITE);
 }
 
 void RoundUI::streamAlbumCover(const String &coverUrl, int16_t startX, int16_t startY, int16_t size) {
@@ -334,6 +403,28 @@ void RoundUI::drawMenuScreen(const char *items[], uint8_t itemCount, uint8_t sel
         _gfx->print(items[i]);
     }
 
+    if (itemCount > maxVisible) {
+        const int16_t trackX = 306;
+        const int16_t trackY = 103;
+        const int16_t trackHeight = 144;
+        const int16_t thumbHeight = max(22, trackHeight * maxVisible / itemCount);
+        const int16_t thumbTravel = trackHeight - thumbHeight;
+        const int16_t thumbY =
+            trackY + (thumbTravel * selectedIndex) / (itemCount - 1);
+        _gfx->fillRoundRect(trackX, trackY, 4, trackHeight, 2, COLOR_TRACK_GREY);
+        _gfx->fillRoundRect(trackX - 2, thumbY, 8, thumbHeight, 4,
+                            COLOR_SPOTIFY_GREEN);
+        if (selectedIndex > 0) {
+            _gfx->fillTriangle(trackX + 2, trackY - 5, trackX - 3, trackY - 1,
+                               trackX + 7, trackY - 1, COLOR_TEXT_MUTED);
+        }
+        if (selectedIndex + 1 < itemCount) {
+            const int16_t arrowY = trackY + trackHeight + 5;
+            _gfx->fillTriangle(trackX - 3, arrowY, trackX + 7, arrowY,
+                               trackX + 2, arrowY + 4, COLOR_TEXT_MUTED);
+        }
+    }
+
     if (valueText && strlen(valueText) > 0) {
         _gfx->setTextSize(2);
         _gfx->setTextColor(COLOR_TEXT_MUTED, COLOR_BG);
@@ -353,13 +444,13 @@ void RoundUI::updateScreensaverClock(const String &timeStr, const String &dateSt
     _gfx->setTextSize(4);
     _gfx->setTextColor(COLOR_SPOTIFY_GREEN, 0x0000);
     int16_t timeX = (_gfx->width() - timeStr.length() * 24) / 2;
-    _gfx->setCursor(timeX, 145);
+    _gfx->setCursor(timeX, 157);
     _gfx->print(timeStr);
 
     _gfx->setTextSize(2);
     _gfx->setTextColor(COLOR_TEXT_MUTED, 0x0000);
     int16_t dateX = (_gfx->width() - dateStr.length() * 12) / 2;
-    _gfx->setCursor(dateX, 193);
+    _gfx->setCursor(dateX, 205);
     _gfx->print(dateStr);
 }
 

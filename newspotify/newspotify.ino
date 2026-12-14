@@ -23,8 +23,9 @@ void setup() {
   setupConfig();
 
 #if !DUMMY_TEST_MODE
-  // NTP Setup (Turkey GMT+3)
-  configTime(3 * 3600, 0, "pool.ntp.org", "time.nist.gov");
+  // Warsaw time with automatic Central European daylight-saving transitions.
+  configTzTime("CET-1CEST,M3.5.0,M10.5.0/3", "pool.ntp.org",
+               "time.nist.gov");
 #endif
 
   // 3. Setup Inputs (KY-040 Encoder)

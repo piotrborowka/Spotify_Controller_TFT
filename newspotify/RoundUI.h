@@ -16,6 +16,7 @@ class RoundUI {
 public:
     void begin(Arduino_GFX *display);
     void setBrightness(uint8_t level); // 0 - 255
+    void drawBootSplash();
     void drawStaticNowPlayingFrame();
     void updateNowPlaying(
         const String &title,
@@ -36,6 +37,7 @@ private:
 
     String   _lastTitle      = "";
     String   _lastArtist     = "";
+    String   _lastProgressAlbumId = "";
     bool     _lastPlaying    = false;
     bool     _hasPlayState   = false;
     int16_t  _lastArcAngle   = 185;
@@ -46,8 +48,10 @@ private:
     String   _lastClockDate = "";
 
     void drawSpotifyBadge(int16_t cx, int16_t cy);
-    void drawTopProgressArc(uint32_t progressMs, uint32_t durationMs);
-    void drawTimeLabels(uint32_t progressMs, uint32_t durationMs);
+    bool drawTopProgressArc(uint32_t progressMs, uint32_t durationMs,
+                            bool forceRedraw);
+    void drawTimeLabels(uint32_t progressMs, uint32_t durationMs,
+                        bool forceRedraw);
     void drawTrackMetadata(const String &title, const String &artist);
     void drawTransportControls(bool isPlaying);
     void streamAlbumCover(const String &coverUrl, int16_t x, int16_t y, int16_t size);

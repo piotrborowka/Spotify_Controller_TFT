@@ -55,7 +55,7 @@ struct DummyTrack {
 const DummyTrack dummyPlaylist[] = {
     {"Midnight City", "M83", "Hurry Up, We're Dreaming", "dummy_0",
      "dummy://0", 243000},
-    {"Resonance", "HOME", "Odyssey", "dummy_1", "dummy://1", 212000},
+    {"Resonance", "HOME", "Odyssey", "dummy_1", "dummy://1", 25000},
     {"Veridis Quo", "Daft Punk", "Discovery", "dummy_2", "dummy://2", 345000},
     {"A Walk", "Tycho", "Dive", "dummy_3", "dummy://3", 315000},
 };
@@ -228,7 +228,11 @@ void getSpotifyCurrentData() {
   if (http.begin(client, url)) {
     http.addHeader("Authorization", "Bearer " + String(spotify_access_token));
 
+    unsigned long requestStartedAt = millis();
     int httpCode = http.GET();
+    spotifyApiLastLatencyMs = millis() - requestStartedAt;
+    spotifyApiLastStatus = httpCode;
+    spotifyApiHasResult = true;
     if (httpCode == 200) {
       String response = http.getString();
       // Serial.println(response); // Debug
@@ -299,6 +303,10 @@ void getSpotifyCurrentData() {
       }
     }
     http.end();
+  } else {
+    spotifyApiLastStatus = -1;
+    spotifyApiLastLatencyMs = 0;
+    spotifyApiHasResult = true;
   }
 }
 
